@@ -62,7 +62,11 @@ export function ensureOutputDir(platformFolder, customOutputDir) {
 }
 
 export function sanitizeFilename(name, fallback = 'video') {
-  const cleaned = String(name || '')
+  const raw = String(name || '');
+  // 去掉 #话题标签（兼容 "#标签" 和 "# 标签"）
+  const withoutTags = raw.replace(/#\s*[^\s#]+/g, ' ').replace(/#+/g, ' ').trim();
+  const base = withoutTags || raw;
+  const cleaned = base
     .replace(/[\\/:*?"<>|\r\n\t]+/g, '_')
     .replace(/\s+/g, ' ')
     .trim()
