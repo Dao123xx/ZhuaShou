@@ -4,11 +4,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { downloadMedia, loadHistory } from './downloader.mjs';
-import { DEFAULT_OUTPUT_ROOT } from './router.mjs';
+import { DEFAULT_OUTPUT_ROOT, IS_CLOUD } from './router.mjs';
 import { getWechatStatus, WECHAT_OUTPUT_DIR } from './wechat.mjs';
 import { resolveBin } from './engine-ytdlp.mjs';
 
 const tasks = new Map();
+
+// 云端模式每 30 分钟清理超过 2 小时的临时文件，避免磁盘占满
+if (IS_CLOUD) {
+  setInterval(() => {
+    try {
+      const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+      const walk = (dir) => {
+        if (!fs.existsSync(dir)) return;
+        for (const name of fs.readdirSync(dir)) {
+          const full = path.join(dir, name);
+          const st = fs.statSync(full);
+          if (st.isDirectory()) walk(full);
+          else if (st.mtimeMs < cutoff) fs.unlinkSync(full);
+        }
+      };
+      walk(DEFAULT_OUTPUT_ROOT);
+    } catch {}
+  }, 30 * 60 * 1000).unref();
+}
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -350,7 +369,13 @@ function fmtSize(bytes) {
 async function loadState() {
   const res = await fetch('/api/state');
   const data = await res.json();
-  $('rootPathHint').textContent = data.outputRoot;
+  window.__IS_CLOUD__ = Boolean(data.isCloud);
+  $('rootPathHint').textContent = data.isCloud ? '云端模式（抓取后点击「下载到本地」，临时文件保留 2 小时）' : data.outputRoot;
+  if (data.isCloud) {
+    $('btnOpenRoot').style.display = 'none';
+    $('btnWechat').style.display = 'none';
+    $('cookieSel').parentElement.style.display = 'none';
+  }
   renderHistory(data.history || []);
 }
 
@@ -371,8 +396,11 @@ function renderHistory(list) {
         </div>
       </div>
       <div class="item-actions">
-        <button class="ghost" onclick="revealFile('\${encodeURIComponent(item.filePath)}')">访达打开</button>
-        \${item.audioOnly ? '' : \`<button class="ghost" onclick="openTryD('\${encodeURIComponent(item.filePath)}')">TryD 拉片</button>\`}
+        \${window.__IS_CLOUD__
+          ? \`<a class="ghost" style="text-decoration:none;display:inline-flex;align-items:center;" href="/api/file/\${encodeURIComponent(item.id)}" download>下载到本地</a>\`
+          : \`<button class="ghost" onclick="revealFile('\${encodeURIComponent(item.filePath)}')">访达打开</button>
+             \${item.audioOnly ? '' : \`<button class="ghost" onclick="openTryD('\${encodeURIComponent(item.filePath)}')">TryD 拉片</button>\`}\`
+        }
       </div>
     </div>
   \`).join('');
@@ -462,7 +490,9 @@ loadState();
 </html>`;
 }
 
-export function startWebServer({ port = 0, openBrowser = true } = {}) {
+export function startWebServer({ port, host, openBrowser = true } = {}) {
+  const listenPort = port ?? (Number(process.env.PORT) || 0);
+  const listenHost = host || process.env.HOST || (IS_CLOUD ? '0.0.0.0' : '127.0.0.1');
   const server = http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url, 'http://127.0.0.1');
@@ -476,10 +506,55 @@ export function startWebServer({ port = 0, openBrowser = true } = {}) {
 
       if (req.method === 'GET' && pathname === '/api/state') {
         sendJson(res, 200, {
+          isCloud: IS_CLOUD,
           outputRoot: DEFAULT_OUTPUT_ROOT,
           history: loadHistory(),
           wechat: getWechatStatus(),
         });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/health') {
+        sendJson(res, 200, { ok: true, mode: IS_CLOUD ? 'cloud' : 'local' });
+        return;
+      }
+
+      // Agent 同步 HTTP API：POST /api/agent/download { input, audioOnly }
+      if (req.method === 'POST' && pathname === '/api/agent/download') {
+        const body = await readJsonBody(req);
+        const record = await downloadMedia({
+          rawInput: body.input || body.rawInput || body.url,
+          audioOnly: Boolean(body.audioOnly),
+        });
+        const proto = req.headers['x-forwarded-proto'] || 'http';
+        const host = req.headers.host || '127.0.0.1';
+        sendJson(res, 200, {
+          ok: true,
+          id: record.id,
+          platform: record.platform,
+          title: record.title,
+          engine: record.engine,
+          sizeBytes: record.sizeBytes,
+          downloadUrl: `${proto}://${host}/api/file/${encodeURIComponent(record.id)}`,
+        });
+        return;
+      }
+
+      // 文件流下载接口（云端网页 & Agent 通用）
+      if (req.method === 'GET' && pathname.startsWith('/api/file/')) {
+        const id = decodeURIComponent(pathname.slice('/api/file/'.length));
+        const item = loadHistory().find((h) => h.id === id);
+        if (!item || !item.filePath || !fs.existsSync(item.filePath)) {
+          return sendJson(res, 404, { error: '文件不存在或已过期清理' });
+        }
+        const filename = path.basename(item.filePath);
+        const stat = fs.statSync(item.filePath);
+        res.writeHead(200, {
+          'Content-Type': item.audioOnly ? 'audio/mpeg' : 'video/mp4',
+          'Content-Length': stat.size,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        });
+        fs.createReadStream(item.filePath).pipe(res);
         return;
       }
 
@@ -563,13 +638,12 @@ export function startWebServer({ port = 0, openBrowser = true } = {}) {
     }
   });
 
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(listenPort, listenHost, () => {
     const addr = server.address();
-    const url = `http://127.0.0.1:${addr.port}/`;
-    console.log(`🪝 抓手 (ZhuaShou) 本地服务已启动：${url}`);
-    console.log(`📂 默认归档目录：${DEFAULT_OUTPUT_ROOT}`);
-    console.log('💡 纯本地运行，0 Token 消耗。按 Ctrl+C 退出。');
-    if (openBrowser) {
+    const url = `http://${listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost}:${addr.port}/`;
+    console.log(`🪝 抓手 (ZhuaShou) ${IS_CLOUD ? '云端' : '本地'}服务已启动：${url}`);
+    console.log(`📂 归档目录：${DEFAULT_OUTPUT_ROOT}`);
+    if (openBrowser && !IS_CLOUD) {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
   });

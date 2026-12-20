@@ -2,7 +2,11 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 
-export const DEFAULT_OUTPUT_ROOT = path.join(os.homedir(), 'Desktop', 'AI创作工作台', '参考素材');
+export const IS_CLOUD = process.env.ZHUASHOU_CLOUD === '1' || Boolean(process.env.RAILWAY_ENVIRONMENT);
+
+export const DEFAULT_OUTPUT_ROOT = IS_CLOUD
+  ? path.join(os.tmpdir(), 'zhuashou-downloads')
+  : path.join(os.homedir(), 'Desktop', 'AI创作工作台', '参考素材');
 
 /**
  * 从任意文本（含抖音/小红书/B站分享口令）中提取第一个有效 HTTP(S) 链接

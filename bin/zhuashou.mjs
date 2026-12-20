@@ -77,9 +77,9 @@ async function main() {
   }
 
   if (cmd === 'ui') {
-    let port = 0;
+    let port;
     const pIdx = args.indexOf('--port');
-    if (pIdx !== -1 && args[pIdx + 1]) port = Number(args[pIdx + 1]) || 0;
+    if (pIdx !== -1 && args[pIdx + 1]) port = Number(args[pIdx + 1]) || undefined;
     const noOpen = args.includes('--no-open');
     startWebServer({ port, openBrowser: !noOpen });
     return;
