@@ -7,6 +7,8 @@ const EXTRA_PATHS = [
   path.join(os.homedir(), '.local', 'bin'),
   '/opt/homebrew/bin',
   '/usr/local/bin',
+  '/usr/bin',
+  '/bin',
 ];
 
 export function resolveBin(name) {
@@ -46,8 +48,7 @@ export function downloadWithYtDlp({
       'title',
       '\\s+',
       ' ',
-      '--ffmpeg-location',
-      path.dirname(ffmpegBin),
+      ...(path.isAbsolute(ffmpegBin) ? ['--ffmpeg-location', path.dirname(ffmpegBin)] : []),
       '-o',
       outputTemplate,
       '--print',
