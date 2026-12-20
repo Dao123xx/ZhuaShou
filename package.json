@@ -1,0 +1,14 @@
+{
+  "name": "zhuashou",
+  "version": "1.0.0",
+  "description": "抓手 (ZhuaShou) — 0-Token 本地多平台视频提取工具（B站 / 抖音 / 小红书 / TikTok / YouTube / 微信视频号）",
+  "type": "module",
+  "bin": {
+    "zhuashou": "./bin/zhuashou.mjs"
+  },
+  "scripts": {
+    "ui": "node ./bin/zhuashou.mjs ui",
+    "doctor": "node ./bin/zhuashou.mjs doctor"
+  },
+  "license": "MIT"
+}
