@@ -89,6 +89,7 @@ export async function downloadMedia({
       result = await downloadWithYtDlp({
         url,
         outputDir,
+        platformName: platform.name,
         browserCookie,
         audioOnly,
         onProgress,

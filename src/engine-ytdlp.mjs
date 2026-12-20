@@ -23,6 +23,7 @@ export function resolveBin(name) {
 export function downloadWithYtDlp({
   url,
   outputDir,
+  platformName = '视频',
   browserCookie = '',
   audioOnly = false,
   onProgress = () => {},
@@ -31,7 +32,8 @@ export function downloadWithYtDlp({
     const ytdlpBin = resolveBin('yt-dlp');
     const ffmpegBin = resolveBin('ffmpeg');
 
-    const outputTemplate = path.join(outputDir, '%(title).80s [%(id)s].%(ext)s');
+    const safePlatform = String(platformName || '视频').replace(/[\\/:*?"<>|\s]+/g, '');
+    const outputTemplate = path.join(outputDir, `${safePlatform}-%(title).80s.%(ext)s`);
     const args = [
       '--newline',
       '--no-playlist',

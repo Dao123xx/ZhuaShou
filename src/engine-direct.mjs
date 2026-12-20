@@ -96,7 +96,7 @@ export async function downloadDouyinDirect({ url, outputDir, onProgress = () => 
   // 将 playwm 替换为 play 获取无水印版本
   const noWmUrl = rawPlayUrl.replace('playwm', 'play');
   const title = sanitizeFilename(item.desc || `douyin_${awemeId}`);
-  const filePath = path.join(outputDir, `${title} [${awemeId}].mp4`);
+  const filePath = path.join(outputDir, `抖音-${title}.mp4`);
 
   onProgress({ stage: 'downloading', percent: 20, message: `正在下载无水印抖音：${title}` });
   const sizeBytes = await streamToFile(noWmUrl, filePath, { 'User-Agent': MOBILE_UA }, onProgress);
@@ -156,7 +156,7 @@ export async function downloadXhsDirect({ url, outputDir, onProgress = () => {} 
     throw new Error('该小红书笔记不包含可直链提取的视频流（可能是图文或需登录）');
   }
 
-  const filePath = path.join(outputDir, `${title} [${noteId}].mp4`);
+  const filePath = path.join(outputDir, `小红书-${title}.mp4`);
   onProgress({ stage: 'downloading', percent: 20, message: `正在下载无水印小红书：${title}` });
   const sizeBytes = await streamToFile(
     videoUrl,
