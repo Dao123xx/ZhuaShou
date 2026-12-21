@@ -9,6 +9,8 @@ import { getWechatStatus, WECHAT_OUTPUT_DIR } from './wechat.mjs';
 import { resolveBin } from './engine-ytdlp.mjs';
 
 const tasks = new Map();
+const MAX_CONCURRENT_DOWNLOADS = 3;
+let activeDownloads = 0;
 
 // 云端模式每 30 分钟清理超过 2 小时的临时文件，避免磁盘占满
 if (IS_CLOUD) {
@@ -366,17 +368,36 @@ function fmtSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+function loadLocalHistory() {
+  try {
+    return JSON.parse(localStorage.getItem('zhuashou_history') || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalHistory(record) {
+  if (!record) return;
+  const list = loadLocalHistory().filter((x) => x.id !== record.id);
+  list.unshift(record);
+  try {
+    localStorage.setItem('zhuashou_history', JSON.stringify(list.slice(0, 50)));
+  } catch {}
+}
+
 async function loadState() {
   const res = await fetch('/api/state');
   const data = await res.json();
   window.__IS_CLOUD__ = Boolean(data.isCloud);
-  $('rootPathHint').textContent = data.isCloud ? '云端模式（抓取后点击「下载到本地」，临时文件保留 2 小时）' : data.outputRoot;
+  $('rootPathHint').textContent = data.isCloud ? '云端模式（仅自己可见 · 临时文件保留 2 小时）' : data.outputRoot;
   if (data.isCloud) {
     $('btnOpenRoot').style.display = 'none';
     $('btnWechat').style.display = 'none';
     $('cookieSel').parentElement.style.display = 'none';
+    renderHistory(loadLocalHistory());
+  } else {
+    renderHistory(data.history || []);
   }
-  renderHistory(data.history || []);
 }
 
 function renderHistory(list) {
@@ -470,6 +491,7 @@ $('btnGrab').onclick = async () => {
         $('progressMsg').className = 'progress-msg ok';
         $('btnGrab').disabled = false;
         $('inputUrl').value = '';
+        if (window.__IS_CLOUD__ && t.record) saveLocalHistory(t.record);
         loadState();
       } else if (t.status === 'error') {
         clearInterval(poll);
@@ -508,24 +530,43 @@ export function startWebServer({ port, host, openBrowser = true } = {}) {
         sendJson(res, 200, {
           isCloud: IS_CLOUD,
           outputRoot: DEFAULT_OUTPUT_ROOT,
-          history: loadHistory(),
+          history: IS_CLOUD ? [] : loadHistory(),
+          activeDownloads,
+          maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
           wechat: getWechatStatus(),
         });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/health') {
-        sendJson(res, 200, { ok: true, mode: IS_CLOUD ? 'cloud' : 'local' });
+        sendJson(res, 200, {
+          ok: true,
+          mode: IS_CLOUD ? 'cloud' : 'local',
+          activeDownloads,
+          maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
+        });
         return;
       }
 
       // Agent 同步 HTTP API：POST /api/agent/download { input, audioOnly }
       if (req.method === 'POST' && pathname === '/api/agent/download') {
+        if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
+          return sendJson(res, 429, {
+            ok: false,
+            error: `当前正在处理的下载任务已满（最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个），请稍等几秒重试`,
+          });
+        }
         const body = await readJsonBody(req);
-        const record = await downloadMedia({
-          rawInput: body.input || body.rawInput || body.url,
-          audioOnly: Boolean(body.audioOnly),
-        });
+        activeDownloads++;
+        let record;
+        try {
+          record = await downloadMedia({
+            rawInput: body.input || body.rawInput || body.url,
+            audioOnly: Boolean(body.audioOnly),
+          });
+        } finally {
+          activeDownloads = Math.max(0, activeDownloads - 1);
+        }
         const proto = req.headers['x-forwarded-proto'] || 'http';
         const host = req.headers.host || '127.0.0.1';
         sendJson(res, 200, {
@@ -559,9 +600,15 @@ export function startWebServer({ port, host, openBrowser = true } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/download') {
+        if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
+          return sendJson(res, 429, {
+            error: `当前正在处理的下载任务已满（最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个），请稍等几秒重试`,
+          });
+        }
         const body = await readJsonBody(req);
         const taskId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         tasks.set(taskId, { status: 'running', percent: 2, message: '初始化中…' });
+        activeDownloads++;
 
         downloadMedia({
           rawInput: body.rawInput,
@@ -589,6 +636,9 @@ export function startWebServer({ port, host, openBrowser = true } = {}) {
               percent: 100,
               message: err.message,
             });
+          })
+          .finally(() => {
+            activeDownloads = Math.max(0, activeDownloads - 1);
           });
 
         sendJson(res, 200, { taskId });
