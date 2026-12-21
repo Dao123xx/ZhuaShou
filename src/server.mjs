@@ -226,7 +226,11 @@ function renderHtml() {
     white-space: pre-wrap;
     word-break: break-all;
   }
-  .progress-msg.err { color: #ff7b72; }
+  .progress-box.err-box {
+    border-color: rgba(255,123,114,0.45);
+    background: rgba(255,123,114,0.08);
+  }
+  .progress-msg.err { color: #ff7b72; font-weight: 500; }
   .progress-msg.ok { color: var(--ok); }
 
   .wechat-panel {
@@ -463,6 +467,7 @@ $('btnGrab').onclick = async () => {
   if (!rawInput) return;
 
   $('btnGrab').disabled = true;
+  $('progressBox').classList.remove('err-box');
   $('progressBox').classList.add('show');
   $('barFill').style.width = '5%';
   $('progressMsg').className = 'progress-msg';
@@ -495,11 +500,13 @@ $('btnGrab').onclick = async () => {
         loadState();
       } else if (t.status === 'error') {
         clearInterval(poll);
+        $('progressBox').classList.add('err-box');
         $('progressMsg').className = 'progress-msg err';
         $('btnGrab').disabled = false;
       }
     }, 450);
   } catch (err) {
+    $('progressBox').classList.add('err-box');
     $('progressMsg').className = 'progress-msg err';
     $('progressMsg').textContent = err.message;
     $('btnGrab').disabled = false;
@@ -553,7 +560,7 @@ export function startWebServer({ port, host, openBrowser = true } = {}) {
         if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
           return sendJson(res, 429, {
             ok: false,
-            error: `当前正在处理的下载任务已满（最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个），请稍等几秒重试`,
+            error: `⚠️ 服务器限制最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个下载任务，当前已满，请等几秒后再点一次`,
           });
         }
         const body = await readJsonBody(req);
@@ -602,7 +609,7 @@ export function startWebServer({ port, host, openBrowser = true } = {}) {
       if (req.method === 'POST' && pathname === '/api/download') {
         if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
           return sendJson(res, 429, {
-            error: `当前正在处理的下载任务已满（最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个），请稍等几秒重试`,
+            error: `⚠️ 限制最多同时 ${MAX_CONCURRENT_DOWNLOADS} 个下载任务，当前已满，请等几秒后再点一次`,
           });
         }
         const body = await readJsonBody(req);
